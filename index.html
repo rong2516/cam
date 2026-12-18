@@ -3,18 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>POS P2P Video & Chat (QR Pairing)</title>
+  <title>P2P Video & Chat (Share QR / Link)</title>
   <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://unpkg.com/html5-qrcode"></script>
   <style>
     body { font-family: sans-serif; background: #121212; color: #fff; padding: 12px; max-width: 600px; margin: auto; }
     .card { background: #1e1e1e; padding: 12px; border-radius: 8px; margin-bottom: 12px; text-align: center; }
-    button { padding: 10px 16px; border: none; border-radius: 6px; font-size: 15px; font-weight: bold; cursor: pointer; margin: 4px; }
+    button { padding: 10px 14px; border: none; border-radius: 6px; font-size: 14px; font-weight: bold; cursor: pointer; margin: 4px; }
     .btn-green { background: #00c853; color: #000; }
     .btn-blue { background: #2979ff; color: #fff; }
+    .btn-orange { background: #ff9100; color: #000; }
     .btn-red { background: #d50000; color: #fff; }
-    #qrcode { background: #fff; padding: 10px; display: inline-block; border-radius: 8px; margin-top: 8px; }
+    #qrcode { background: #fff; padding: 12px; display: inline-block; border-radius: 8px; margin: 10px 0; }
     #reader { width: 100%; max-width: 300px; margin: 8px auto; }
     .video-box { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
     video { width: 48%; max-width: 280px; background: #000; border-radius: 8px; border: 1px solid #333; }
@@ -22,17 +23,22 @@
     .chat-row { display: flex; gap: 6px; }
     input[type="text"] { flex: 1; padding: 10px; border-radius: 6px; border: none; font-size: 15px; }
     #status { color: #ffca28; font-size: 14px; margin: 6px 0; }
+    #linkBox { font-size: 12px; color: #90caf9; word-break: break-all; margin-bottom: 8px; }
   </style>
 </head>
 <body>
 
   <div class="card">
-    <h3>เชื่อมต่อข้ามเน็ตด้วย QR (กล้อง + แชท)</h3>
+    <h3>แชร์ QR / ลิงก์ เพื่อคุยกัน</h3>
     <div id="status">กำลังเชื่อมต่อเซิร์ฟเวอร์จับคู่...</div>
-    <div id="myIdText" style="font-size:12px; color:#aaa;"></div>
     <div id="qrcode"></div>
-    <br>
-    <button class="btn-blue" onclick="startScan()">สแกน QR เพื่อโทรหาอีกเครื่อง</button>
+    <div id="linkBox"></div>
+    <div>
+      <button class="btn-green" onclick="shareLink()">แชร์ลิงก์ / คัดลอก</button>
+      <button class="btn-orange" onclick="downloadQR()">บันทึกรูป QR</button>
+    </div>
+    <hr style="border-color:#333; margin: 12px 0;">
+    <button class="btn-blue" onclick="startScan()">สแกน QR ของอีกฝั่ง</button>
     <button class="btn-red" onclick="stopScan()">ปิดตัวสแกน</button>
     <div id="reader"></div>
   </div>
@@ -56,47 +62,103 @@
   let localStream = null;
   let currentConn = null;
   let html5QrCode = null;
-  const peer = new Peer(); // ใช้เซิร์ฟเวอร์กลางฟรีของ PeerJS ช่วยจับคู่
+  let myShareUrl = '';
+  const peer = new Peer();
 
-  // 1. เปิดกล้องตัวเองเตรียมไว้
-  navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+  // ดึง ID ปลายทางกรณีคู่กรณีกดเข้ามาผ่านลิงก์ ?call=...
+  const urlParams = new URLSearchParams(window.location.search);
+  const autoCallId = urlParams.get('call');
+
+  // 1. เปิดกล้องและไมค์
+  const mediaPromise = navigator.mediaDevices.getUserMedia({ video: true, audio: true })
     .then(stream => {
       localStream = stream;
       document.getElementById('localVideo').srcObject = stream;
     })
     .catch(err => alert('เปิดกล้อง/ไมค์ไม่ได้: ' + err));
 
-  // 2. เมื่อได้ ID จากเซิร์ฟเวอร์ -> สร้าง QR Code ของเครื่องนี้
+  // 2. เมื่อได้ ID จากเซิร์ฟเวอร์ -> สร้าง URL และ QR Code
   peer.on('open', id => {
-    document.getElementById('status').innerText = 'พร้อมใช้งาน: ให้เครื่องอื่นสแกน QR หรือกดสแกนหาอีกเครื่อง';
-    document.getElementById('myIdText').innerText = 'ID เครื่องนี้: ' + id;
+    const baseUrl = window.location.origin + window.location.pathname;
+    myShareUrl = `${baseUrl}?call=${encodeURIComponent(id)}`;
+
+    document.getElementById('linkBox').innerText = myShareUrl;
     document.getElementById('qrcode').innerHTML = '';
-    new QRCode(document.getElementById('qrcode'), { text: id, width: 160, height: 160 });
+    new QRCode(document.getElementById('qrcode'), { text: myShareUrl, width: 180, height: 180 });
+
+    if (autoCallId) {
+      document.getElementById('status').innerText = 'พบลิงก์โทรเข้า กำลังเชื่อมต่ออัตโนมัติ...';
+      // รอให้กล้องเปิดเสร็จก่อนค่อยโทรออก
+      mediaPromise.then(() => connectToPeer(autoCallId));
+    } else {
+      document.getElementById('status').innerText = 'พร้อมใช้งาน: กดแชร์ลิงก์หรือส่งรูป QR ให้คู่กรณี';
+    }
   });
 
-  // 3. ฝั่งรับ: เมื่อมีเครื่องอื่นโทรเข้ามา (วิดีโอ + เสียง)
+  // 3. ฝั่งรับสาย (วิดีโอ + เสียง)
   peer.on('call', call => {
-    call.answer(localStream);
-    call.on('stream', remoteStream => {
-      document.getElementById('remoteVideo').srcObject = remoteStream;
-      document.getElementById('status').innerText = 'กำลังสนทนา (เชื่อมต่อวิดีโอแล้ว)';
+    mediaPromise.then(() => {
+      call.answer(localStream);
+      call.on('stream', remoteStream => {
+        document.getElementById('remoteVideo').srcObject = remoteStream;
+        document.getElementById('status').innerText = 'กำลังสนทนา (เชื่อมต่อวิดีโอแล้ว)';
+      });
     });
   });
 
-  // 4. ฝั่งรับ: เมื่อมีเครื่องอื่นเปิดแชทเข้ามา
+  // 4. ฝั่งรับแชท
   peer.on('connection', conn => {
     currentConn = conn;
     setupChatEvents(conn);
   });
 
-  // 5. ฝั่งโทรออก: สแกน QR ของอีกเครื่อง
+  // 5. แชร์ลิงก์ (มือถือเปิดหน้าต่างแชร์ / คอมคัดลอกลงคลิปบอร์ด)
+  function shareLink() {
+    if (!myShareUrl) return;
+    if (navigator.share) {
+      navigator.share({
+        title: 'โทร/แชท P2P',
+        text: 'กดลิงก์นี้เพื่อเปิดกล้องและคุยกันทันที',
+        url: myShareUrl
+      }).catch(() => {});
+    } else {
+      navigator.clipboard.writeText(myShareUrl).then(() => {
+        alert('คัดลอกลิงก์แล้ว ส่งให้คู่กรณีทาง LINE ได้เลย');
+      });
+    }
+  }
+
+  // 6. ดาวน์โหลดรูป QR Code เป็นไฟล์ PNG
+  function downloadQR() {
+    const qrDiv = document.getElementById('qrcode');
+    const canvas = qrDiv.querySelector('canvas');
+    const img = qrDiv.querySelector('img');
+    const dataUrl = canvas ? canvas.toDataURL('image/png') : (img ? img.src : null);
+    if (!dataUrl) return;
+
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = 'qr-call.png';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  // 7. สแกน QR (รองรับทั้ง QR ที่เป็นลิงก์ ?call=... และ ID ล้วน)
   function startScan() {
     html5QrCode = new Html5Qrcode("reader");
     html5QrCode.start(
       { facingMode: "environment" },
       { fps: 10, qrbox: { width: 200, height: 200 } },
-      targetId => {
+      decodedText => {
         stopScan();
+        let targetId = decodedText;
+        try {
+          const parsedUrl = new URL(decodedText);
+          if (parsedUrl.searchParams.has('call')) {
+            targetId = parsedUrl.searchParams.get('call');
+          }
+        } catch (e) { /* ไม่ใช่ URL ก็ใช้ค่าดิบเป็น ID */ }
         connectToPeer(targetId);
       },
       () => {}
@@ -109,15 +171,12 @@
     }
   }
 
-  // 6. ทำการโทรวิดีโอ + เปิดช่องแชทไปยัง ID ที่สแกนได้
+  // 8. เชื่อมต่อวิดีโอ + แชทไปยังปลายทาง
   function connectToPeer(targetId) {
     document.getElementById('status').innerText = 'กำลังเชื่อมต่อไปที่ ' + targetId + '...';
-
-    // เปิดช่องแชท
     currentConn = peer.connect(targetId);
     setupChatEvents(currentConn);
 
-    // โทรวิดีโอ
     if (localStream) {
       const call = peer.call(targetId, localStream);
       call.on('stream', remoteStream => {
